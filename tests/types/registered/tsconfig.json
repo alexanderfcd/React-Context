@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.json",
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "skipLibCheck": false,
+    "types": [],
+    "paths": { "react-usectx": ["../../../index.d.ts"] }
+  },
+  "include": [".", "../assert.ts"],
+  "exclude": []
+}
