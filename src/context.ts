@@ -1,79 +1,187 @@
 "use client";
 
-import { ReactNode, useSyncExternalStore } from "react";
-import { CreateContext } from "./create-context";
-import { state } from "./types";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useMemo,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import type { CreateContext } from "./create-context.js";
+import { globalScope, type ScopeEntry, type StateScope } from "./scope.js";
+import { createSelection } from "./selection.js";
+import type {
+  GlobalStateMap,
+  RegisteredName,
+  StateSelector,
+  StateSetter,
+  UnregisteredName,
+} from "./types.js";
 
-type cache = { [key: string]: InstanceType<typeof CreateContext> };
+/** What `useGlobalState` returns: state, setter, undo, redo and the store. */
+export type StateTuple<S> = [
+  state: S,
+  setState: StateSetter<S>,
+  undo: () => void,
+  redo: () => void,
+  api: CreateContext<S>,
+];
 
-const cache: cache = {};
+const ScopeContext = createContext<StateScope>(globalScope);
 
-const getInstance = (
-  name: string,
-  initialState?: state
-): InstanceType<typeof CreateContext> => {
-  if (!cache[name]) {
-    cache[name] = new CreateContext(initialState);
-  }
-  return cache[name];
-};
-
-export function updateCtx(name: string, initialState?: state): Function {
-  const ctx = getInstance(name, initialState);
-  return ctx.commit.bind(ctx);
+export interface StateScopeProviderProps {
+  scope: StateScope;
+  children?: ReactNode;
 }
 
-export function getCtx<Snapshot>(name: string): Snapshot {
-  const context = getInstance(name);
-  const subscription = (callback: Function) => {
-    context.subscribe(callback);
-    return () => context.unsubscribe(callback);
-  };
+/** Makes the hooks of all components below use `scope`. */
+export function StateScopeProvider({
+  scope,
+  children,
+}: StateScopeProviderProps): ReactElement {
+  return createElement(ScopeContext.Provider, { value: scope }, children);
+}
+
+/** The scope of the nearest provider, or the global one. */
+export function useScope(): StateScope {
+  return useContext(ScopeContext);
+}
+
+function useEntryState(entry: ScopeEntry): unknown {
   return useSyncExternalStore(
-    subscription,
-    context.getState.bind(context),
-    context.getState.bind(context)
+    entry.subscribe,
+    entry.getSnapshot,
+    entry.getServerSnapshot
   );
 }
 
+/**
+ * Returns the setter of a state in the global scope. This is not a hook: it
+ * works anywhere, but cannot see a `StateScopeProvider`.
+ */
+export function updateCtx<N extends RegisteredName>(
+  name: N,
+  initialState?: GlobalStateMap[N]
+): StateSetter<GlobalStateMap[N]>;
+export function updateCtx<S = unknown, N extends string = string>(
+  name: UnregisteredName<N>,
+  initialState?: S
+): StateSetter<S>;
+export function updateCtx(
+  name: string,
+  initialState?: unknown
+): StateSetter<unknown> {
+  return globalScope.resolve(name, initialState).commit;
+}
+
+function useCtxValue<N extends RegisteredName>(name: N): GlobalStateMap[N];
+function useCtxValue<Snapshot, N extends string = string>(
+  name: UnregisteredName<N>
+): Snapshot;
+function useCtxValue(name: string): unknown {
+  return useEntryState(useScope().resolve(name));
+}
+
+/** Subscribes to a state. Despite its name this is a hook. */
+export { useCtxValue as getCtx };
+
+/** Subscribes to a state, creating it with `initialState` on first access. */
+export function useCtx<N extends RegisteredName>(
+  name: N,
+  initialState?: GlobalStateMap[N]
+): StateTuple<GlobalStateMap[N]>;
+export function useCtx<S, N extends string = string>(
+  name: UnregisteredName<N>,
+  initialState: S
+): StateTuple<S>;
+export function useCtx<S = unknown, N extends string = string>(
+  name: UnregisteredName<N>
+): StateTuple<S | null>;
 export function useCtx(
   name: string,
-  initialState?: state
-): [ReactNode, Function, Function, Function, CreateContext] {
-  const initializeFirst = updateCtx(name, initialState);
-  const api = getInstance(name);
-  return [getCtx(name), initializeFirst, api.undo.bind(api), api.redo.bind(api), api];
+  initialState?: unknown
+): StateTuple<unknown> {
+  const entry = useScope().resolve(name, initialState);
+  return [
+    useEntryState(entry),
+    entry.commit,
+    entry.undo,
+    entry.redo,
+    entry.store,
+  ];
 }
 
-const reducerCache: { [key: string]: WeakMap<any, any> } = {};
-
-export function useReducer<Snapshot>(
+/**
+ * Subscribes to a value derived from a state. The selector must be pure; it
+ * runs again only when the state or the selector itself changes.
+ *
+ * With `useCache`, components passing the same selector function also share
+ * its result instead of each computing their own.
+ */
+export function useReducer<N extends RegisteredName, R>(
+  name: N,
+  selector: StateSelector<GlobalStateMap[N], R>,
+  useCache?: boolean
+): R;
+export function useReducer<
+  R,
+  // The parameter of an unannotated selector has always been `any`.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  S = any,
+  N extends string = string,
+>(
+  name: UnregisteredName<N>,
+  selector: StateSelector<S, R>,
+  useCache?: boolean
+): R;
+export function useReducer(
   name: string,
-  modiFier: (data: any) => Snapshot,
+  selector: StateSelector<unknown, unknown>,
   useCache: boolean = false
-): Snapshot {
-  if (!reducerCache[name]) {
-    reducerCache[name] = new WeakMap();
-  }
-  const context = getInstance(name);
-  const _getState = context.getState.bind(context);
-  const getState = () => {
-    const state = _getState();
-    const cache = reducerCache[name].get(state);
-    if (cache && useCache) {
-      return cache;
-    }
-    const res = modiFier(state);
-    reducerCache[name].set(state, res);
-    return res;
-  };
-  const subscription = (callback: Function) => {
-    context.subscribe(callback);
-    return () => context.unsubscribe(callback);
-  };
-  return useSyncExternalStore(subscription, getState, getState);
+): unknown {
+  const entry = useScope().resolve(name);
+  const selection = useMemo(
+    () =>
+      useCache
+        ? entry.sharedSelection(selector)
+        : createSelection(entry, selector),
+    [entry, selector, useCache]
+  );
+  return useSyncExternalStore(
+    entry.subscribe,
+    selection.getSnapshot,
+    selection.getServerSnapshot
+  );
 }
 
-export function stateApi(name: string): InstanceType<typeof CreateContext> {
-  return getInstance(name)
-} 
+/**
+ * Returns the store behind a state in the global scope. This is not a hook: it
+ * works anywhere, but cannot see a `StateScopeProvider`.
+ */
+export function stateApi<N extends RegisteredName>(
+  name: N
+): CreateContext<GlobalStateMap[N]>;
+export function stateApi<S = unknown, N extends string = string>(
+  name: UnregisteredName<N>
+): CreateContext<S>;
+export function stateApi(name: string): CreateContext {
+  return globalScope.resolve(name).store;
+}
+
+/** Like `stateApi`, for the current scope. Does not subscribe. */
+export function useStateApi<N extends RegisteredName>(
+  name: N,
+  initialState?: GlobalStateMap[N]
+): CreateContext<GlobalStateMap[N]>;
+export function useStateApi<S = unknown, N extends string = string>(
+  name: UnregisteredName<N>,
+  initialState?: S
+): CreateContext<S>;
+export function useStateApi(
+  name: string,
+  initialState?: unknown
+): CreateContext {
+  return useScope().resolve(name, initialState).store;
+}

@@ -1,8 +1,25 @@
 {
   "name": "react-usectx",
-  "version": "1.2.5",
+  "version": "2.0.0",
   "main": "index.js",
+  "types": "index.d.ts",
   "type": "module",
+  "files": [
+    "context.js",
+    "context.d.ts",
+    "create-context.js",
+    "create-context.d.ts",
+    "index.js",
+    "index.d.ts",
+    "scope.js",
+    "scope.d.ts",
+    "selection.js",
+    "selection.d.ts",
+    "types.js",
+    "types.d.ts",
+    "src",
+    "CHANGELOG.md"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/alexanderfcd/React-Context.git"
@@ -16,24 +33,46 @@
     "updateCtx"
   ],
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc",
+    "pretest": "npm run build",
     "test": "jest",
-    "build": "npx tsc ./src/index.ts --target es2022 --outDir ./"
+    "test:coverage": "npm run build && jest --coverage",
+    "test:types": "npm run build && tsc -p tests/types/inferred && tsc -p tests/types/registered",
+    "lint": "eslint .",
+    "bench": "npm run build && node bench/bench.js",
+    "validate": "npm run typecheck && npm run lint && npm run test:types && npm run test:coverage",
+    "prepublishOnly": "npm run validate"
   },
   "author": "",
   "homepage": "https://jsf7.dev/react-usectx",
   "license": "MIT",
   "description": "Custom React globally accessible context hook",
-  "dependencies": {
-    "react": "^19.1.0"
+  "peerDependencies": {
+    "react": "^18.0.0 || ^19.0.0"
   },
   "devDependencies": {
     "@babel/parser": "^7.28.0",
     "@babel/preset-env": "^7.28.0",
+    "@babel/preset-react": "^7.29.17",
     "@babel/preset-typescript": "^7.27.1",
+    "@eslint/js": "^9.39.5",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/react": "^16.3.3",
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.20.8",
     "@types/react": "^19.1.8",
+    "@types/react-dom": "^19.3.0",
+    "babel-jest": "^30.5.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react-hooks": "^7.1.1",
     "jest": "^30.0.4",
+    "jest-environment-jsdom": "^30.5.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.3",
+    "typescript-eslint": "^8.79.0",
     "undici": "^7.11.0",
     "undici-types": "^7.11.0"
   }

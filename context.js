@@ -1,53 +1,47 @@
 "use client";
-import { useSyncExternalStore } from "react";
-import { CreateContext } from "./create-context";
-const cache = {};
-const getInstance = (name, initialState) => {
-    if (!cache[name]) {
-        cache[name] = new CreateContext(initialState);
-    }
-    return cache[name];
-};
+import { createContext, createElement, useContext, useMemo, useSyncExternalStore, } from "react";
+import { globalScope } from "./scope.js";
+import { createSelection } from "./selection.js";
+const ScopeContext = createContext(globalScope);
+/** Makes the hooks of all components below use `scope`. */
+export function StateScopeProvider({ scope, children, }) {
+    return createElement(ScopeContext.Provider, { value: scope }, children);
+}
+/** The scope of the nearest provider, or the global one. */
+export function useScope() {
+    return useContext(ScopeContext);
+}
+function useEntryState(entry) {
+    return useSyncExternalStore(entry.subscribe, entry.getSnapshot, entry.getServerSnapshot);
+}
 export function updateCtx(name, initialState) {
-    const ctx = getInstance(name, initialState);
-    return ctx.commit.bind(ctx);
+    return globalScope.resolve(name, initialState).commit;
 }
-export function getCtx(name) {
-    const context = getInstance(name);
-    const subscription = (callback) => {
-        context.subscribe(callback);
-        return () => context.unsubscribe(callback);
-    };
-    return useSyncExternalStore(subscription, context.getState.bind(context), context.getState.bind(context));
+function useCtxValue(name) {
+    return useEntryState(useScope().resolve(name));
 }
+/** Subscribes to a state. Despite its name this is a hook. */
+export { useCtxValue as getCtx };
 export function useCtx(name, initialState) {
-    const initializeFirst = updateCtx(name, initialState);
-    const api = getInstance(name);
-    return [getCtx(name), initializeFirst, api.undo.bind(api), api.redo.bind(api), api];
+    const entry = useScope().resolve(name, initialState);
+    return [
+        useEntryState(entry),
+        entry.commit,
+        entry.undo,
+        entry.redo,
+        entry.store,
+    ];
 }
-const reducerCache = {};
-export function useReducer(name, modiFier, useCache = false) {
-    if (!reducerCache[name]) {
-        reducerCache[name] = new WeakMap();
-    }
-    const context = getInstance(name);
-    const _getState = context.getState.bind(context);
-    const getState = () => {
-        const state = _getState();
-        const cache = reducerCache[name].get(state);
-        if (cache && useCache) {
-            return cache;
-        }
-        const res = modiFier(state);
-        reducerCache[name].set(state, res);
-        return res;
-    };
-    const subscription = (callback) => {
-        context.subscribe(callback);
-        return () => context.unsubscribe(callback);
-    };
-    return useSyncExternalStore(subscription, getState, getState);
+export function useReducer(name, selector, useCache = false) {
+    const entry = useScope().resolve(name);
+    const selection = useMemo(() => useCache
+        ? entry.sharedSelection(selector)
+        : createSelection(entry, selector), [entry, selector, useCache]);
+    return useSyncExternalStore(entry.subscribe, selection.getSnapshot, selection.getServerSnapshot);
 }
 export function stateApi(name) {
-    return getInstance(name);
+    return globalScope.resolve(name).store;
+}
+export function useStateApi(name, initialState) {
+    return useScope().resolve(name, initialState).store;
 }
